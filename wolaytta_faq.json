@@ -1,0 +1,46 @@
+[
+  {
+    "question": "Wolaytta is which kind of language?",
+    "answer": "Wolaytta is a language spoken by the Wolaita people of Ethiopia."
+  },
+  {
+    "question": "Which script can be used for Wolaytta?",
+    "answer": "Wolaytta can be written using the Latin script."
+  },
+  {
+    "question": "How can I get help in Wolaytta?",
+    "answer": "Choose Wolaytta in the language menu, then type or tap the microphone and speak."
+  },
+  {
+    "question": "How do I use the microphone?",
+    "answer": "Tap the microphone, allow microphone access, speak, and tap it again to stop recording."
+  },
+  {
+    "question": "Why did the app say it needs an API key?",
+    "answer": "Create a key.txt file beside server.py and put only a valid Gemini API key inside it."
+  },
+  {
+    "question": "Can I type instead of speaking?",
+    "answer": "Yes. Enter a question in the text box and press Send to receive a text and voice response."
+  },
+  {
+    "question": "What is Wolaytta?",
+    "answer": "Wolaytta is the language and people of Wolaita in Ethiopia."
+  },
+  {
+    "question": "aymale, lo'o, saro, dusay neeyo aymale, ?????",
+    "answer": "taani xoosape dendidagan lo'o, bonchoy xoosasi gido"
+  },
+  {
+    "question": "tanara cayetute, waretute, ???",
+    "answer": "ee, cayetana,\nee, waretana,"
+  },
+  {
+    "question": "kana na'ay",
+    "answer": "haaahaaahaaa ha\ntana cayay neeni, ne awa ashuwa ma,\nhaahaahaaaaaa, waanna kana na'ay"
+  },
+  {
+    "question": "ane mica ????",
+    "answer": "ka ka ka ka"
+  }
+]

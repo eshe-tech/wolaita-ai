@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wolaytta Voice AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#0d1020;color:#eef0ff;height:100vh;height:100dvh}
+main{max-width:720px;height:100%;margin:0 auto;padding:12px 16px;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#moodControls{display:flex;gap:6px}
+#moodControls select{max-width:145px;padding:8px}
+h1{font-size:20px;margin:0}
+select,input,button{font:inherit;border-radius:8px;border:1px solid #343a66;background:#171b33;color:inherit;padding:10px}
+#chat{flex:1;min-height:0;overflow-y:auto;padding:8px 0}
+.msg{max-width:85%;width:fit-content;padding:10px 14px;border-radius:14px;margin:8px 0;white-space:pre-wrap;line-height:1.45;background:#1f2444}
+.me{background:#4f5bd5;margin-left:auto}
+#status{text-align:center;color:#aab0e0;min-height:22px;margin:6px 0;font-size:14px}
+#mic{align-self:center;width:84px;height:84px;flex:none;border-radius:50%;border:0;font-size:34px;cursor:pointer;background:linear-gradient(135deg,#6d7bff,#a35bff)}
+#mic.on{background:#e5484d}
+form{display:flex;gap:8px;margin-top:10px}
+#text{flex:1;min-width:0}
+#teach{border-top:1px solid #343a66;padding-top:10px}
+#teach summary{cursor:pointer;color:#cbd0ff}
+#teachFields{display:grid;gap:8px;margin-top:8px}
+#teachFields input,#teachFields textarea{width:100%;resize:vertical}
+#teachFields textarea{min-height:70px}
+#knowledgeCount{color:#aab0e0;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>🎙️ Wolaytta Voice AI</h1>
+<select id="lang" aria-label="Language">
+<option value="wal">Wolaytta</option><option value="am">አማርኛ</option><option value="en">English</option>
+<option value="sw">Kiswahili</option><option value="ar">العربية</option><option value="fr">Français</option>
+</select>
+<div id="moodControls">
+<select id="emotion" aria-label="Voice emotion">
+<option value="neutral">Neutral</option><option value="happy">Laughing happy</option><option value="sad">Sad crying</option>
+<option value="tired">Tired</option><option value="bored">Bored</option><option value="angry">Angry</option>
+<option value="polite">Polite</option><option value="lover">Loving</option><option value="insulter">Playful insulter</option>
+</select>
+<select id="persona" aria-label="Speaking role">
+<option value="person">Normal person</option><option value="father">Father</option><option value="mother">Mother</option>
+<option value="brother">Brother</option><option value="sister">Sister</option><option value="grandfather">Grandfather</option>
+<option value="grandmother">Grandmother</option><option value="uncle">Uncle</option><option value="aunt">Aunt</option>
+<option value="son">Son</option><option value="daughter">Daughter</option>
+</select>
+</div>
+</header>
+<div id="chat" aria-live="polite"></div>
+<div id="status">Tap the microphone, speak, then tap again</div>
+<button id="mic" aria-label="Record">🎤</button>
+<form id="form"><input id="text" placeholder="…or type here"><button>Send</button><button type="button" id="stop">Stop</button></form>
+<details id="teach">
+<summary>Teach Wolaytta AI</summary>
+<div id="teachFields">
+<input id="lessonQuestion" placeholder="Question in English or Wolaytta">
+<textarea id="lessonAnswer" placeholder="Correct answer in Wolaytta"></textarea>
+<button type="button" id="saveLesson">Save lesson</button>
+<input id="lessonFile" type="file" accept=".json,.txt,text/plain,application/json">
+<button type="button" id="importLessons">Import JSON or text</button>
+<div id="knowledgeCount"></div>
+</div>
+</details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let messages=[],recorder=null,recognition=null,busy=false,player=null;
+const status=t=>$('status').textContent=t;
+function bubble(cls,t){const d=document.createElement('div');d.className='msg '+cls;d.textContent=t;$('chat').appendChild(d);$('chat').scrollTop=1e9}
+async function post(url,body,type='application/json'){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':type},body});
+  const data=await r.clone().json().catch(()=>({}));
+  if(!r.ok){
+    const error=new Error(data.error||'Server error '+r.status);
+    error.setupRequired=data.setupRequired===true;
+    error.instructions=data.instructions||'';
+    throw error;
+  }
+  return r;
+}
+async function run(job){
+  if(busy)return;busy=true;
+  try{await job()}catch(e){status('Error: '+e.message)}
+  busy=false;
+}
+async function ask(q){
+  const lang=$('lang').value;
+  bubble('me',q);status('Thinking…');
+  const msg={role:'user',parts:[{text:q}]};
+  let text;
+  try{
+    ({text}=await (await post('/chat',JSON.stringify({lang,emotion:$('emotion').value,persona:$('persona').value,messages:[...messages,msg]}))).json());
+  }catch(e){
+    if(e.setupRequired&&'speechSynthesis' in window){
+      bubble('ai','Gemini API key is not configured.');
+      status('Speaking setup instructions…');
+      speechSynthesis.cancel();
+      const utterance=new SpeechSynthesisUtterance(e.instructions||'Create key dot txt next to server dot py and paste only the Gemini API key.');
+      utterance.lang={am:'am-ET',sw:'sw-TZ',ar:'ar-SA',fr:'fr-FR',en:'en-US'}[lang]||'en-US';
+      utterance.onend=()=>status('API key required');
+      speechSynthesis.speak(utterance);
+      return;
+    }
+    throw e;
+  }
+  messages.push(msg,{role:'model',parts:[{text}]});
+  bubble('ai',text);status('Preparing voice…');
+  try{
+    const audio=await (await post('/speak',JSON.stringify({lang,text,emotion:$('emotion').value,persona:$('persona').value}))).blob();
+    player=new Audio(URL.createObjectURL(audio));
+    player.onended=()=>status('Tap the microphone to talk');
+    status('Speaking…');await player.play();
+  }catch(e){
+    if(!('speechSynthesis' in window))throw e;
+    speechSynthesis.cancel();
+    const utterance=new SpeechSynthesisUtterance(text);
+    utterance.lang={wal:'am-ET',am:'am-ET',sw:'sw-TZ',ar:'ar-SA',fr:'fr-FR',en:'en-US'}[lang]||'en-US';
+    const voiceStyle={neutral:[1,1],happy:[1.12,1.08],sad:[0.82,0.78],tired:[0.78,0.8],bored:[0.88,0.9],angry:[1.16,0.75],polite:[0.95,1],lover:[0.88,1.12],insulter:[1.08,0.92]}[$('emotion').value]||[1,1];
+    const personaPitch={person:1,father:0.82,mother:1.12,brother:0.92,sister:1.08,grandfather:0.68,grandmother:0.72,uncle:0.88,aunt:1.05,son:1.12,daughter:1.18}[$('persona').value]||1;
+    utterance.rate=voiceStyle[0];utterance.pitch=Math.max(0.5,Math.min(2,voiceStyle[1]*personaPitch));
+    utterance.onend=()=>status('Tap the microphone to talk');
+    status('Speaking…');speechSynthesis.speak(utterance);
+  }
+}
+// convert the recording to 16 kHz mono WAV
+async function toWav(blob){
+  if(!blob.size)throw new Error('No audio was captured. Speak for at least one second, then tap the microphone again.');
+  const ctx=new AudioContext();
+  let src;
+  try{
+    const buffer=await blob.arrayBuffer();
+    src=await ctx.decodeAudioData(buffer.slice(0));
+  }catch(e){
+    throw new Error(`Unable to decode audio data (${blob.type||'unknown type'}, ${blob.size} bytes). Recheck microphone access or use Chrome.`);
+  }finally{await ctx.close()}
+  const off=new OfflineAudioContext(1,Math.ceil(src.duration*16000),16000),node=off.createBufferSource();
+  node.buffer=src;node.connect(off.destination);node.start();
+  const data=(await off.startRendering()).getChannelData(0);
+  const v=new DataView(new ArrayBuffer(44+data.length*2));
+  const str=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  str(0,'RIFF');v.setUint32(4,36+data.length*2,true);str(8,'WAVEfmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  str(36,'data');v.setUint32(40,data.length*2,true);
+  data.forEach((s,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,s))*32767,true));
+  return new Blob([v],{type:'audio/wav'});
+}
+$('mic').onclick=async()=>{
+  if(recognition){recognition.stop();return}
+  if(recorder){recorder.stop();return}
+  if(busy)return;
+  player?.pause();
+  const lang=$('lang').value;
+  const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(lang!=='wal'&&SpeechRecognition){
+    let finalText='';
+    recognition=new SpeechRecognition();
+    recognition.continuous=false;
+    recognition.interimResults=true;
+    recognition.lang={am:'am-ET',en:'en-US',sw:'sw-TZ',ar:'ar-SA',fr:'fr-FR'}[lang]||'en-US';
+    recognition.onresult=e=>{
+      let interim='';
+      for(let i=e.resultIndex;i<e.results.length;i++){
+        const text=e.results[i][0].transcript;
+        if(e.results[i].isFinal)finalText+=' '+text;
+        else interim+=text;
+      }
+      if(interim)status('Heard: '+interim);
+    };
+    recognition.onerror=e=>{recognition=null;status('Microphone transcription error: '+e.error)};
+    recognition.onend=()=>{
+      recognition=null;
+      const text=finalText.trim();
+      if(text)run(()=>ask(text));
+      else status('I heard nothing. Try again.');
+    };
+    try{recognition.start();status('Listening… speak now');}
+    catch(e){recognition=null;status('Could not start speech recognition.')}
+    return;
+  }
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){status('Microphone blocked. Allow it in the browser.');return}
+  const chunks=[];
+  const mimeType=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/webm','audio/mp4'].find(MediaRecorder.isTypeSupported);
+  recorder=mimeType?new MediaRecorder(stream,{mimeType}):new MediaRecorder(stream);
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  const timer=setTimeout(()=>recorder?.stop(),30000);
+  recorder.onstop=()=>{
+    clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());recorder=null;$('mic').classList.remove('on');
+    run(async()=>{
+      status('Listening to your words…');
+      if(!chunks.length)throw new Error('No audio was captured. Try recording again.');
+      const recording=new Blob(chunks,{type:mimeType||chunks[0].type||'audio/webm'});
+      const wav=await toWav(recording);
+      const {text}=await (await post('/listen?lang='+$('lang').value,wav,'audio/wav')).json();
+      if(text)await ask(text);else status('I heard nothing. Try again.');
+    });
+  };
+  recorder.start(250);$('mic').classList.add('on');status('Recording… tap again when you finish');
+};
+$('form').onsubmit=e=>{e.preventDefault();const q=$('text').value.trim();if(q&&!busy){$('text').value='';player?.pause();run(()=>ask(q))}};
+$('stop').onclick=()=>{recognition?.stop();recognition=null;player?.pause();status('Stopped')};
+$('lang').onchange=()=>{messages=[];$('chat').textContent=''};
+$('importLessons').onclick=async()=>{
+  const file=$('lessonFile').files[0];
+  if(!file){status('Choose a JSON or text file first.');return}
+  try{
+    const text=await file.text();
+    let entries=[];
+    if(file.name.toLowerCase().endsWith('.json')){
+      const data=JSON.parse(text);
+      entries=Array.isArray(data)?data:(data.entries||[]);
+      entries=entries.filter(entry=>entry.question&&entry.answer);
+    }else{
+      entries=text.split(/\n\n+/).map(block=>{
+        const lines=block.split(/\n/).map(line=>line.trim()).filter(Boolean);
+        return lines.length>=2?{question:lines[0],answer:lines.slice(1).join(' ')}:null;
+      }).filter(Boolean);
+    }
+    if(!entries.length){status('No valid lessons found in the file.');return}
+    const result=await (await post('/knowledge',JSON.stringify({entries}))).json();
+    $('knowledgeCount').textContent=result.count+' Wolaytta lessons';
+    status(entries.length+' lessons imported.');
+  }catch(e){status('Import failed: '+e.message)}
+};
+async function refreshKnowledge(){
+  try{
+    const data=await (await fetch('/knowledge')).json();
+    $('knowledgeCount').textContent=data.entries.length+' Wolaytta lessons';
+  }catch(e){$('knowledgeCount').textContent='Could not load lessons'}
+}
+$('saveLesson').onclick=async()=>{
+  const question=$('lessonQuestion').value.trim();
+  const answer=$('lessonAnswer').value.trim();
+  if(!question||!answer){status('Enter both a question and answer before saving.');return}
+  try{
+    const result=await (await post('/knowledge',JSON.stringify({question,answer}))).json();
+    $('lessonQuestion').value='';$('lessonAnswer').value='';
+    $('knowledgeCount').textContent=result.count+' Wolaytta lessons';
+    status('Lesson saved. The AI can use it now.');
+  }catch(e){status('Could not save lesson: '+e.message)}
+};
+(async()=>{
+  await refreshKnowledge();
+  try{
+    const health=await (await fetch('/health')).json();
+    if(!health.configured)status('Voice app ready. Add Gemini key in key.txt to enable answers.');
+  }catch(e){status('Cannot reach the local server')}
+})();
+</script>
+</body>
+</html>
