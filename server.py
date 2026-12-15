@@ -149,21 +149,34 @@ def knowledge_list():
 def knowledge_add():
     d = request.get_json(silent=True) or {}
     entries = faq_entries()
+    def valid_lesson(item):
+        if not isinstance(item, dict):
+            return None
+        question = item.get("question", "").strip()
+        answer = item.get("answer", "").strip()
+        if len(question) < 3 or len(answer) < 3:
+            return None
+        if "?????" in question or "????" in question:
+            return None
+        return {"question": question, "answer": answer}
     imported = d.get("entries")
+    accepted = []
     if isinstance(imported, list):
         for item in imported:
-            if not isinstance(item, dict):
-                continue
-            question = item.get("question", "").strip()
-            answer = item.get("answer", "").strip()
-            if question and answer:
-                entries.append({"question": question, "answer": answer})
+            lesson = valid_lesson(item)
+            if lesson:
+                accepted.append(lesson)
     else:
-        question = d.get("question", "").strip()
-        answer = d.get("answer", "").strip()
-        if not question or not answer:
-            return jsonify(error="Question and answer are required."), 400
-        entries.append({"question": question, "answer": answer})
+        lesson = valid_lesson(d)
+        if not lesson:
+            return jsonify(error="Question and answer must be clear, complete, and at least 3 characters."), 400
+        accepted.append(lesson)
+    known = {(entry.get("question", "").strip().lower(), entry.get("answer", "").strip().lower()) for entry in entries}
+    for lesson in accepted:
+        key = (lesson["question"].lower(), lesson["answer"].lower())
+        if key not in known:
+            entries.append(lesson)
+            known.add(key)
     (HERE / "wolaytta_faq.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return jsonify(count=len(entries), imported=min(len(imported), len(entries)) if isinstance(imported, list) else 1)
 
@@ -191,12 +204,14 @@ def chat():
     knowledge = faq_context(user_text)
     emotion = d.get("emotion", "neutral")
     persona = d.get("persona", "person")
+    emotion = emotion if emotion in ("neutral", "happy", "sad", "tired", "bored", "angry", "polite", "lover", "insulter") else "neutral"
+    persona = persona if persona in ("person", "father", "mother", "brother", "sister", "grandfather", "grandmother", "uncle", "aunt", "son", "daughter") else "person"
     emotion_rules = {
         "happy": "Speak in a warm, genuinely happy way, using gentle laughter cues only where natural.",
         "sad": "Speak softly and sympathetically, with a sad tone, never dramatizing or mocking grief.",
         "tired": "Speak slowly and calmly, with a visibly tired but kind tone.",
         "bored": "Speak in a relaxed, low-energy, matter-of-fact tone.",
-        "angry": "Speak firmly and seriously, but never threaten, insult, or encourage violence.",
+        "angry": "Act angry in both wording and delivery. Be forceful, direct, stern, visibly frustrated, and concise. Let the irritation be clear in the vocabulary and sentence rhythm. Never threaten, curse, insult, demean, encourage violence, or target protected classes.",
         "polite": "Speak respectfully, courteously, and patiently.",
         "lover": "Speak affectionately and warmly, while keeping the relationship respectful and non-explicit.",
         "insulter": "Use playful, consensual teasing only; avoid slurs, humiliation, protected-class attacks, threats, or abuse.",
@@ -211,17 +226,44 @@ def chat():
         "son": "Respond with a respectful youthful son-like tone.", "daughter": "Respond with a respectful youthful daughter-like tone.",
         "person": "Respond naturally without role-play."
     }
-    system = (f"You are a friendly, professional voice assistant. Always answer in {LANGS.get(d['lang'], 'English')}. "
+    system = (f"You are a professional AI engineer and friendly voice assistant. Always answer in {LANGS.get(d['lang'], 'English')}. "
+              "Be accurate, practical, and technically reliable. Explain implementation steps clearly when relevant. "
               "Your answer is read aloud: use short sentences, no markdown, no emoji, and write numbers as words. "
               "The user's words may come from speech recognition and contain mistakes; ask if unsure. "
               f"Emotional style: {emotion_rules.get(emotion, emotion_rules['neutral'])} "
               f"Speaking role: {persona_rules.get(persona, persona_rules['person'])} "
+              "If emotion is neutral and speaking role is person, do not role-play or dramatize: answer as a normal professional person. "
+              "When emotion is angry, this rule is mandatory: do not answer in a neutral or apologetic tone. Speak with controlled frustration, firm wording, and a direct serious rhythm. "
               "Use the FAQ knowledge below when it is relevant and do not invent facts. "
               "Say honestly when you do not know something.")
     if knowledge:
         system += "\n\n" + knowledge
+    contents = d["messages"][-20:]
+    if emotion == "angry":
+        contents = [{"role": "user", "parts": [{"text": "MANDATORY STYLE OVERRIDE: The assistant must respond visibly angry but controlled, firm, direct, and frustrated. It must not apologize, become neutral, or soften the response. Keep it professional and never threaten or insult."}]}] + contents
     reply = text_of(gemini(CHAT_MODELS, {"system_instruction": {"parts": [{"text": system}]},
-                                        "contents": d["messages"][-20:]}))
+                                        "contents": contents}))
+    if emotion == "angry":
+        angry_system = (f"Rewrite the supplied answer in {LANGS.get(d['lang'], 'English')}. "
+                        "Keep every factual detail, but make the tone visibly angry, stern, forceful, and direct. "
+                        "Use concise sentence rhythm and controlled frustration. Do not apologize, grovel, become neutral, threaten, curse, insult, or demean anyone. "
+                        "Return only the rewritten answer, with no labels or explanations.")
+        reply = text_of(gemini(CHAT_MODELS, {"system_instruction": {"parts": [{"text": angry_system}]},
+                                            "contents": [{"role": "user", "parts": [{"text": reply}]}]}))
+        lower_reply = reply.lower()
+        if lower_reply.startswith("i apologize") or lower_reply.startswith("sorry"):
+            first_period = reply.find(".")
+            if first_period >= 0:
+                reply = reply[first_period + 1:].strip()
+        angry_openings = {
+            "en": "I am frustrated. Listen carefully: ",
+            "am": "እኔ አስተዋል ነኝ። በትክክል ስማ: ",
+            "ar": "أنا منزعج. استمع جيدًا: ",
+            "fr": "Je suis frustré. Ecoutez attentivement: ",
+            "sw": "Nimekasirika. Sikiliza kwa makini: ",
+            "wal": ""
+        }
+        reply = angry_openings.get(d["lang"], angry_openings["en"] ) + reply
     return jsonify(text=reply)
 
 
@@ -235,6 +277,7 @@ def speak():
         with torch.no_grad():
             samples = model(**inputs).waveform[0].numpy()
         emotion = d.get("emotion", "neutral")
+        emotion = emotion if emotion in ("neutral", "happy", "sad", "tired", "bored", "angry", "polite", "lover", "insulter") else "neutral"
         speed = {"neutral":1.0,"happy":1.08,"sad":0.82,"tired":0.78,"bored":0.88,"angry":1.12,"polite":0.95,"lover":0.88,"insulter":1.05}.get(emotion,1.0)
         if speed != 1.0:
             positions = np.arange(0, len(samples), speed)
@@ -245,6 +288,7 @@ def speak():
         elif emotion in ("sad", "tired", "bored", "lover"):
             samples = np.clip(samples * 0.85, -1.0, 1.0)
         persona = d.get("persona", "person")
+        persona = persona if persona in ("person", "father", "mother", "brother", "sister", "grandfather", "grandmother", "uncle", "aunt", "son", "daughter") else "person"
         persona_speed = {"father":0.92,"mother":1.03,"brother":1.0,"sister":1.05,
                          "grandfather":0.78,"grandmother":0.82,"uncle":0.94,
                          "aunt":1.02,"son":1.08,"daughter":1.1,"person":1.0}.get(persona,1.0)

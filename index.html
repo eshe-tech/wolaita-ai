@@ -61,8 +61,8 @@ form{display:flex;gap:8px;margin-top:10px}
 <input id="lessonQuestion" placeholder="Question in English or Wolaytta">
 <textarea id="lessonAnswer" placeholder="Correct answer in Wolaytta"></textarea>
 <button type="button" id="saveLesson">Save lesson</button>
-<input id="lessonFile" type="file" accept=".json,.txt,text/plain,application/json">
-<button type="button" id="importLessons">Import JSON or text</button>
+<input id="lessonFile" type="file" accept=".json,.csv,.txt,text/plain,application/json,text/csv">
+<button type="button" id="importLessons">Import JSON, CSV, or text</button>
 <div id="knowledgeCount"></div>
 </div>
 </details>
@@ -212,16 +212,33 @@ $('importLessons').onclick=async()=>{
   try{
     const text=await file.text();
     let entries=[];
+    const normalize=(data)=>{
+      const addPair=(source,target)=>{
+        if(source&&target){entries.push({question:source,answer:target},{question:target,answer:source})}
+      };
+      data.forEach(row=>{
+        if(row.question&&row.answer){entries.push({question:String(row.question).trim(),answer:String(row.answer).trim()});return}
+        const keys=Object.keys(row).reduce((all,key)=>({...all,[key.toLowerCase()]:row[key]}),{});
+        const english=keys.english||keys.en||keys.source||keys.sentence_en;
+        const wolaytta=keys.wolaytta||keys.wolaitatto||keys.wolaita||keys.wal||keys.target||keys.sentence_wal;
+        addPair(String(english||'').trim(),String(wolaytta||'').trim());
+      });
+    };
     if(file.name.toLowerCase().endsWith('.json')){
       const data=JSON.parse(text);
-      entries=Array.isArray(data)?data:(data.entries||[]);
-      entries=entries.filter(entry=>entry.question&&entry.answer);
+      normalize(Array.isArray(data)?data:(data.entries||[]));
+    }else if(file.name.toLowerCase().endsWith('.csv')){
+      const lines=text.split(/\r?\n/).filter(Boolean);
+      const headers=lines.shift().split(',').map(value=>value.trim().replace(/^"|"$/g,''));
+      const csvRows=lines.map(line=>{
+        const values=line.match(/("(?:[^"]|"")*"|[^,]*)/g)?.map(value=>value.replace(/^"|"$/g,'').replace(/""/g,'"')).filter((value,index)=>index%2===0)||[];
+        return Object.fromEntries(headers.map((header,index)=>[header,values[index]||'']));
+      });
+      normalize(csvRows);
     }else{
-      entries=text.split(/\n\n+/).map(block=>{
-        const lines=block.split(/\n/).map(line=>line.trim()).filter(Boolean);
-        return lines.length>=2?{question:lines[0],answer:lines.slice(1).join(' ')}:null;
-      }).filter(Boolean);
+      entries=text.split(/\n+/).map(line=>line.trim()).filter(line=>line.length>20).map(line=>({question:line,answer:line}));
     }
+    entries=entries.filter((entry,index,all)=>entry.question&&entry.answer&&all.findIndex(item=>item.question===entry.question&&item.answer===entry.answer)===index);
     if(!entries.length){status('No valid lessons found in the file.');return}
     const result=await (await post('/knowledge',JSON.stringify({entries}))).json();
     $('knowledgeCount').textContent=result.count+' Wolaytta lessons';
